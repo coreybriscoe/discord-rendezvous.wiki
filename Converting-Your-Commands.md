@@ -2,7 +2,7 @@
 This describes how you can adapt your existing Discord bot slash commands to the preferred Rendezvous command style. This will inevitably be an idiosyncratic process, but you can follow by example to learn what to look out for.
 
 ## Follow by Example: /fetch from Condemned Souls
-`/fetch` is one of the main ways users interact with Condemned Souls. Here are some of the quirks of this command:
+`/fetch` is one of the main ways users interact with Condemned Souls. The use-case is that users will earn XP by using /fetch as soon as they can once a bot appears and haunts the voice channel. Here are some of the quirks of this command:
 * Simple from the user's perspective: no options to fill in
 * Some things can prevent the command from completing which we need to check, but not that much
 * Considerable backend code to actually execute the command
@@ -27,27 +27,7 @@ data: new SlashCommandBuilder()
 	} else {
                 // (Note the misleading else here, validation isn't truly done)
 		const currentTimestamp = dayjs();
-		let guildData;
-		try {
-			guildData = await getGuildData(interaction.guild.id);
-		} catch (err) {
-			interaction.reply({ content: 'This command failed. The bot was unable to reach our servers', ephemeral: true });
-			return;
-		}
-		let fetcherData;
-		try {
-			fetcherData = getSoulData(interaction, interaction.member.id);
-		} catch (err) {
-			interaction.reply({ content: 'This command failed. The bot was unable to reach our servers', ephemeral: true });
-			return;
-		}
-		let condemnedData;
-		try {
-			condemnedData = getSoulData(interaction, guildData.condemnedMember);
-		} catch (err) {
-			interaction.reply({ content: 'This command failed. The bot was unable to reach our servers', ephemeral: true });
-			return;
-		}
+		// (trimming some more Validating checks that were here)
 
 		// Check if the member is the condemned soul
 		if (isMemberCondemnedSoulWithGuildQuery(interaction.member, guildData)) {
@@ -78,7 +58,6 @@ data: new SlashCommandBuilder()
 			try {
                                 userFetchedSoul(interaction, interaction.user.id, soulValue, earnedSoulXPMultiplier); // (shortening this)
 			} catch (err) {
-				console.error(`Error in fetch: could not save to database: ${err}`);
 				interaction.reply({ content: 'An error occurred while processing this command (could not update database values).', ephemeral: true });
 				return;
 			}
@@ -108,31 +87,23 @@ Just like I did above, you should start by picking out what role each block of c
 ### Starting From a New Blank File
 In my new file, I will start with a skeleton of the typical Rendezvous command components:
 ```js
-/**
- * Alias for the first generic type of the command.
- */
+// Alias for the generic types of the command
+// This is a more advanced setting, most of the time you just set T1 and T2 to string
 type T1 = string;
+type T2 = string;
 
-/**
- * Status codes specific to this command.
- */
-enum _FetchSpecificStatus {
+// Status codes specific to this command.
+enum FetchSpecificStatus {
 
 }
 
-/**
- * Union of specific and generic status codes.
- */
+// Union of specific and generic status codes from the discord-rendezvous library
 type FetchStatus = OutcomeStatus;
 
-/**
- * Union of specific and generic outcomes.
- */
-type FetchOutcome = Outcome<T1>;
+// Union of specific and generic outcomes.
+type FetchOutcome = Outcome<T1, T2, /* our specific outcome types will go here */>;
 
-/**
- * Parameters for the solver function, as well as the "S" generic type.
- */
+// Parameters for the solver function
 interface FetchSolverParams {
     
 }
@@ -171,4 +142,83 @@ If you're using TypeScript (as I am in this conversion example), this is very co
 Looking back at the original command code, we call tell Solving requires the following information. Note that we're focusing on the non-derived information: for example, not the full documents pulled from the database, but the IDs which we use to know WHAT to pull.
 * guildId: where the command was used
 * userId: by whom the command was used
-* timestamp: technically could be generated within the solver, but let's say we track this prior to any validating/etc. so the user doesn't get screwed over if there's lag on our end
+* timestamp: technically could be generated within the solver, but let's say we track this prior to any validating/etc. so the user doesn't get screwed over if there's lag on our end. We need the timestamp to know if they used to command fast enough to earn XP.
+
+This is exactly what we use for our `FetchSolverParams`, because this is all we need to get everything else along the way and fully execute the command:
+```js
+interface FetchSolverParams {
+    guildId: string;
+    userId: string;
+    timestamp: Date;
+}
+```
+
+Now let's think about outcomes and statuses: how can this command go wrong and go right, and what would we tell the user in these different circumstances?
+* Success: they timed their fetch correctly and earned some points
+    * Tell them how many points and why
+    * Tell them if they can dethrone the user who currently is the Condemned Soul
+* Fail: they already used /fetch for this haunting
+* Fail: there is no haunting
+* Fail: they are the one who is the Condemned Soul so they can't use /fetch as a game rule
+* (Other non-fail outcomes for miscellaneous game rule reasons, but I'm trimming for brevity)
+* Fail: the game hasn't begun in the server yet (there would be no DB records to pull)
+
+So, in our example, there's one success category, several fail categories based on game rules, and one or more fail categories for logistical reasons. Rendezvous provides some basic Outcomes and Statuses we are welcome and encouraged to use as a convenience, while we can also create as many custom ones as we want. Let's decide on these:
+```js
+enum FetchSpecificStatus {
+    SUCCESS_DETAILS,
+    FAIL_ALREADY_FETCHED,
+    FAIL_NO_HAUNT,
+    FAIL_IS_CONDEMNED,
+    SUCCESS_FOOLED, // one of the other miscellaneous non-fail outcomes mentioned earlier
+}
+
+/* From the discord-rendezvous library code's reusable basic outcome statuses: */
+enum OutcomeStatus {
+    SUCCESS, // generic success <-- can't use this because we want to include additional data for the success response
+    SUCCESS_MONO, // success with one datapoint <--|
+    SUCCESS_DUO, // success with two datapoints <--^--- won't use, just one or two fields won't cut it for what we want to tell the user
+    FAIL = 'FAIL', // generic failure <-- ideally won't use, since we have multiple kinds of failure so this would be ambiguous. Same with some other FAILs
+    FAIL_VALIDATION, // premature failure due to validation error <-- could use but we prefer to leave this to the library
+    FAIL_DNE_MONO, // nonexistence failure with one datapoint, indicating that the target does not exist <-- good to use when the DB record for the server isn't created yet!
+    /* others are irrelevant and omitted */
+}
+/* back to fetch.ts */
+
+type FetchStatus = FetchSpecificStatus | OutcomeStatus; // union of specific and basic status codes
+
+// The outcome format for the specific status codes:
+type FetchSuccessDetailsOutcome = {
+    status: FetchSpecificStatus.SUCCESS_DETAILS,
+    body: {
+        soul: Soul; // what they fetched: an object with details like the base XP value, rarity, name, etc.
+        xpGained: string; // sum of base points and multipliers: we don't want our Describer in charge of any math
+        multipliers: string[]; // The list of things like '🕐 **First fetch!** *x2 XP*', etc.
+        specialMessages: string[]; // whatever else we want to show
+    },
+}
+
+type FetchFailAlreadyFetchedOutcome = {
+    status: FetchSpecificStatus.FAIL_ALREADY_FETCHED,
+    body: EmptyObject, // using {} technically isn't appropriate and makes TS mad, so we use this, which is Record<string, never>
+}
+
+type FetchFailNoHauntOutcome = {
+    status: FetchSpecificStatus.FAIL_NO_HAUNT,
+    body: EmptyObject,
+}
+
+type FetchFailIsCondemnedOutcome = {
+    status: FetchSpecificStatus.FAIL_IS_CONDEMNED,
+    body: EmptyObject,
+}
+
+```
+
+Great start, but notice that the three custom fails don't supply any additional data beyond their unique Status. Therefore, it would be better to combine them into one Outcome that can be discriminated by the status later:
+```
+type FetchFailOutcome = {
+    status: FetchSpecificStatus.FAIL_ALREADY_FETCHED | FetchSpecificStatus.FAIL_NO_HAUNT | FetchSpecificStatus.FAIL_IS_CONDEMNED,
+    body: EmptyObject,
+}
+```
