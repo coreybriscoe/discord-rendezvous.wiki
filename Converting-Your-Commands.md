@@ -102,3 +102,73 @@ data: new SlashCommandBuilder()
 	}
 },
 ```
+
+Just like I did above, you should start by picking out what role each block of code is playing in the command in the Rendezvous pattern: Replying, Describing, Validating, or Solving (or Interfacing with the Discord API). Depending on the role, these lines of code may stay the same, while others (particularly Validating and Describing) will need to be rewritten heavily. I suggest starting with a brand new file and copying code over as appropriate.
+
+### Starting From a New Blank File
+In my new file, I will start with a skeleton of the typical Rendezvous command components:
+```js
+/**
+ * Alias for the first generic type of the command.
+ */
+type T1 = string;
+
+/**
+ * Status codes specific to this command.
+ */
+enum _FetchSpecificStatus {
+
+}
+
+/**
+ * Union of specific and generic status codes.
+ */
+type FetchStatus = OutcomeStatus;
+
+/**
+ * Union of specific and generic outcomes.
+ */
+type FetchOutcome = Outcome<T1>;
+
+/**
+ * Parameters for the solver function, as well as the "S" generic type.
+ */
+interface FetchSolverParams {
+    
+}
+
+/**
+ * Performs the entire fetch process
+ * @param params The parameters object for the solver function.
+ * @returns A FetchOutcome Promise, in all cases.
+ */
+const fetchSolver = async (params: FetchSolverParams): Promise<FetchOutcome> => {
+
+};
+
+const fetchSlashCommandValidator = async (interaction: LimitedCommandInteraction): Promise<FetchSolverParams | OptionValidationErrorOutcome<T1>> => {
+
+};
+
+const fetchSlashCommandDescriptions = new Map<FetchStatus, (o: FetchOutcome) => SlashCommandDescribedOutcome>([
+
+]);
+
+const FetchCommand = new SimpleRendezvousSlashCommand<FetchOutcome, FetchSolverParams, T1, FetchStatus>(
+    new SlashCommandBuilder()
+        .setName('fetch')
+        .setDescription('Fetches a soul.') as SlashCommandBuilder,
+    fetchSlashCommandDescriptions,
+    fetchSlashCommandValidator,
+    fetchSolver
+);
+
+export default FetchCommand;
+```
+
+If you're using TypeScript (as I am in this conversion example), this is very common boilerplate you'll want to include. Once we add bodies to these methods (and definitions for the types), we'll have everything our `SimpleRendezvousSlashCommand` needs to run, because it handles Replying totally and makes writing Validating and Describing a low-code process.
+
+Looking back at the original command code, we call tell Solving requires the following information. Note that we're focusing on the non-derived information: for example, not the full documents pulled from the database, but the IDs which we use to know WHAT to pull.
+* guildId: where the command was used
+* userId: by whom the command was used
+* timestamp: technically could be generated within the solver, but let's say we track this prior to any validating/etc. so the user doesn't get screwed over if there's lag on our end
