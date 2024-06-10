@@ -1,7 +1,7 @@
 # Converting Your Commands
 This describes how you can adapt your existing Discord bot slash commands to the preferred Rendezvous command style. This will inevitably be an idiosyncratic process, but you can follow by example to learn what to look out for.
 
-## Follow by Example: /fetch from Condemned Souls
+## Follow by Real Example: /fetch from Condemned Souls
 `/fetch` is one of the main ways users interact with Condemned Souls. The use-case is that users will earn XP by using /fetch as soon as they can once a bot appears and haunts the voice channel. Here are some of the quirks of this command:
 * Simple from the user's perspective: no options to fill in
 * Some things can prevent the command from completing which we need to check, but not that much
@@ -10,7 +10,7 @@ This describes how you can adapt your existing Discord bot slash commands to the
 * User feedback is sent in the form of a traditional message, not an embed, and there are no buttons, caching, etc.
 
 ### Existing Code
-Here is the code for the command in plain JavaScript we're starting with. Like a lot of Discord command code that doesn't use Rendezvous, it isn't very readable, but I've trimmed some things for the sake of learning. I call out what to notice with `// (comments surrounded in parentheses)`:
+Here is the code for the command in plain JavaScript we're starting with. Like a lot of Discord command code that doesn't use Rendezvous, it's quite messy, but I've trimmed some things for the sake of learning. I call out what to pay attention to with `// (comments surrounded in parentheses)`:
 ```js
 // (This file exports a SlashCommandBuilder object and a function which runs the command from start to finish)
 data: new SlashCommandBuilder()
@@ -94,7 +94,7 @@ type T2 = string;
 
 // Status codes specific to this command.
 enum FetchSpecificStatus {
-
+   // TODO
 }
 
 // Union of specific and generic status codes from the discord-rendezvous library
@@ -137,12 +137,14 @@ const FetchCommand = new SimpleRendezvousSlashCommand<FetchOutcome, FetchSolverP
 export default FetchCommand;
 ```
 
-If you're using TypeScript (as I am in this conversion example), this is very common boilerplate you'll want to include. Once we add bodies to these methods (and definitions for the types), we'll have everything our `SimpleRendezvousSlashCommand` needs to run, because it handles Replying totally and makes writing Validating and Describing a low-code process.
+If you're using TypeScript (as I am in this conversion example), this is very common boilerplate you'll want to include. Once we flesh everything out, we'll have everything our `SimpleRendezvousSlashCommand` needs to run, because it handles Replying totally and makes writing Validating and Describing a low-code process.
+
+### solverParams
 
 Looking back at the original command code, we call tell Solving requires the following information. Note that we're focusing on the non-derived information: for example, not the full documents pulled from the database, but the IDs which we use to know WHAT to pull.
-* guildId: where the command was used
-* userId: by whom the command was used
-* timestamp: technically could be generated within the solver, but let's say we track this prior to any validating/etc. so the user doesn't get screwed over if there's lag on our end. We need the timestamp to know if they used to command fast enough to earn XP.
+* `guildId`: where the command was used
+* `userId`: by whom the command was used
+* `timestamp`: technically could be generated within the solver, but let's say we track this prior to any validating/etc. so the user doesn't get screwed over if there's lag on our end. We need the timestamp to know if they used to command fast enough to earn XP.
 
 This is exactly what we use for our `FetchSolverParams`, because this is all we need to get everything else along the way and fully execute the command:
 ```js
@@ -152,6 +154,8 @@ interface FetchSolverParams {
     timestamp: Date;
 }
 ```
+
+### Statuses and Outcomes
 
 Now let's think about outcomes and statuses: how can this command go wrong and go right, and what would we tell the user in these different circumstances?
 * Success: they timed their fetch correctly and earned some points
@@ -213,12 +217,16 @@ type FetchFailIsCondemnedOutcome = {
     body: EmptyObject,
 }
 
+// Union of specific and generic outcomes
+type FetchOutcome = Outcome<T1, T2, FetchSuccessDetailsOutcome | FetchFailAlreadyFetchedOutcome | FetchFailNoHauntOutcome | FetchFailIsCondemnedOutcome>;
 ```
-
-Great start, but notice that the three custom fails don't supply any additional data beyond their unique Status. Therefore, it would be better to combine them into one Outcome that can be discriminated by the status later:
-```
+Great, but notice that the three custom fails don't supply any additional data beyond their unique Status. Therefore, it would be better to combine them into one Outcome that can be discriminated by the status later:
+```js
 type FetchFailOutcome = {
     status: FetchSpecificStatus.FAIL_ALREADY_FETCHED | FetchSpecificStatus.FAIL_NO_HAUNT | FetchSpecificStatus.FAIL_IS_CONDEMNED,
     body: EmptyObject,
 }
+
+// update this accordingly
+type FetchOutcome = Outcome<T1, T2, FetchSuccessDetailsOutcome | FetchFailOutcome>;
 ```
