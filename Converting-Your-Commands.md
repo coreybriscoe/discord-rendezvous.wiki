@@ -204,17 +204,17 @@ type FetchSuccessDetailsOutcome = {
 
 type FetchFailAlreadyFetchedOutcome = {
     status: FetchSpecificStatus.FAIL_ALREADY_FETCHED,
-    body: EmptyObject, // using {} technically isn't appropriate and makes TS mad, so we use this, which is Record<string, never>
+    body: {}, // or something TS-compliant and technically more correct like Record<string, never>
 }
 
 type FetchFailNoHauntOutcome = {
     status: FetchSpecificStatus.FAIL_NO_HAUNT,
-    body: EmptyObject,
+    body: {},
 }
 
 type FetchFailIsCondemnedOutcome = {
     status: FetchSpecificStatus.FAIL_IS_CONDEMNED,
-    body: EmptyObject,
+    body: {},
 }
 
 // Union of specific and generic outcomes
@@ -224,9 +224,11 @@ Great, but notice that the three custom fails don't supply any additional data b
 ```js
 type FetchFailOutcome = {
     status: FetchSpecificStatus.FAIL_ALREADY_FETCHED | FetchSpecificStatus.FAIL_NO_HAUNT | FetchSpecificStatus.FAIL_IS_CONDEMNED,
-    body: EmptyObject,
+    body: {},
 }
 
 // update this accordingly
 type FetchOutcome = Outcome<T1, T2, FetchSuccessDetailsOutcome | FetchFailOutcome>;
 ```
+
+### Descriptions
