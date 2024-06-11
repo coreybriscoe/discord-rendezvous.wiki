@@ -165,9 +165,9 @@ Now let's think about outcomes and statuses: how can this command go wrong and g
 * Fail: there is no haunting
 * Fail: they are the one who is the Condemned Soul so they can't use /fetch as a game rule
 * (Other non-fail outcomes for miscellaneous game rule reasons, but I'm trimming for brevity)
-* Fail: the game hasn't begun in the server yet (there would be no DB records to pull)
+* Fail: the game hasn't begun in the server yet (there is no DB record to pull)
 
-So, in our example, there's one success category, several fail categories based on game rules, and one or more fail categories for logistical reasons. Rendezvous provides some basic Outcomes and Statuses we are welcome and encouraged to use as a convenience, while we can also create as many custom ones as we want. Let's decide on these:
+So, in our example, there's one success category, several fail categories based on game rules, and one (or maybe more) fail categories for logistical reasons. Rendezvous provides some basic Outcomes and Statuses we are welcome and encouraged to use as a convenience, while we can also create as many custom ones as we want. Let's decide on these:
 ```js
 enum FetchSpecificStatus {
     SUCCESS_DETAILS,
@@ -183,8 +183,8 @@ enum OutcomeStatus {
     SUCCESS_MONO, // success with one datapoint <--|
     SUCCESS_DUO, // success with two datapoints <--^--- won't use, just one or two fields won't cut it for what we want to tell the user
     FAIL = 'FAIL', // generic failure <-- ideally won't use, since we have multiple kinds of failure so this would be ambiguous. Same with some other FAILs
-    FAIL_VALIDATION, // premature failure due to validation error <-- could use but we prefer to leave this to the library
-    FAIL_DNE_MONO, // nonexistence failure with one datapoint, indicating that the target does not exist <-- good to use when the DB record for the server isn't created yet!
+    FAIL_VALIDATION, // premature failure due to validation error <-- no, we prefer to leave these for Validation constraints specifically
+    FAIL_DNE_MONO, // nonexistence failure with one datapoint, indicating that the target does not exist <-- possible choice for when there is no DB record, but not preferred by library conventions
     /* others are irrelevant and omitted */
 }
 /* back to fetch.ts */
@@ -196,8 +196,11 @@ type FetchSuccessDetailsOutcome = {
     status: FetchSpecificStatus.SUCCESS_DETAILS,
     body: {
         soul: Soul; // what they fetched: an object with details like the base XP value, rarity, name, etc.
-        xpGained: string; // sum of base points and multipliers: we don't want our Describer in charge of any math
-        multipliers: string[]; // The list of things like '🕐 **First fetch!** *x2 XP*', etc.
+        experience: { // We don't want our Describer in charge of any math
+            sum: number;
+            multipliers: string[]; // The list of things like '🕐 **First fetch!** *x2 XP*', etc.
+            oldXP: number;
+        };
         specialMessages: string[]; // whatever else we want to show
     },
 }
@@ -230,5 +233,44 @@ type FetchFailOutcome = {
 // update this accordingly
 type FetchOutcome = Outcome<T1, T2, FetchSuccessDetailsOutcome | FetchFailOutcome>;
 ```
+The logistical-issues-type problems like no existing DB record for the server will be left to Validation to detect.
 
 ### Descriptions
+Whether the command results in a custom success/fail outcome, built-in outcome, or validation error outcome, we want to tell the user what happened in a useful way. We are in charge of writing description formats for all our custom outcomes, and while we could leave it to discord-rendezvous to format the descriptions for us for the built-in outcome types, we'll give descriptions for all the possible outcomes we decided upon earlier.
+
+Keep in mind, we are keeping the information packaged in an outcome as low-level as reasonably possible. For example, we know we want /fetch to show an XP bar depicting the progress to the next level, but we prefer a separation of concerns here and leave the translation from numerical XP to an ASCII XP bar string to the Describer steps. Thus, descriptions can be low-code in the simple cases while also allowing such power when appropriate. We do have these kinds of simple cases, too, which makes /fetch a good example: the three game-rule-based failures are going to show the exact same message every time they occur. We'd write the descriptions as follows, in whatever order we prefer:
+```js
+const fetchSlashCommandDescriptions = new Map<FetchStatus, (o: FetchOutcome) => SlashCommandDescribedOutcome>([
+    [FetchSpecificStatus.SUCCESS_DETAILS, (o: FetchOutcome) => ({
+        // This formatting method calls all of the XP bar, level-ups achieved, etc. functions, iteratively creates the message string
+        userMessage: formatFetchSuccessDetailsOutcome((o as FetchSuccessDetailsOutcome).body), ephemeral: true,
+    })],
+    // Once again, notice these three use the same message every time
+    [FetchSpecificStatus.FAIL_ALREADY_FETCHED, (_o: FetchOutcome) => ({
+        userMessage: 'You\'ve already fetched the soul from this haunting.', ephemeral: true,
+    })],
+    [FetchSpecificStatus.FAIL_NO_HAUNT, (_o: FetchOutcome) => ({
+        userMessage: 'There were no souls to be fetched.', ephemeral: true,
+    })],
+    [FetchSpecificStatus.FAIL_IS_CONDEMNED, (_o: FetchOutcome) => ({
+        userMessage: 'Try as you might, you cannot fetch a soul while you yourself are condemned.', ephemeral: true,
+    })],
+    // Meanwhile, this does a small amount of formatting inline, which is totally allowed
+    [FetchSpecificStatus.SUCCESS_FOOLED, (o: FetchOutcome) => ({
+        userMessage: `🃏 You were fooled into fetching a soul summoned by <@${(o as FetchSuccessFooledOutcome).body.condemnedMemberId}>!\nYou've been fooled **${(o as FetchSuccessFooledOutcome).body.wasFooledCount}** times.`, ephemeral: true,
+    })],
+    // Discriminating validation errors based on the category of the failed constraint (which we haven't done yet)
+    // In all validation error descriptions you'll need to throw in a final else branch
+    [OutcomeStatus.FAIL_VALIDATION, (o: FetchOutcome) => {
+        // Now we're fully in code and not just string interpolation in an object, which is preferred with conditionals, etc.
+        const oBody = (o as OptionValidationErrorOutcome<T1>).body;
+        if (oBody.constraint.category === OptionValidationErrorStatus.OPTION_DNE) return ({
+            userMessage: 'The bot has not been setup yet.\n\nTell an admin to use /guildjoin first!', ephemeral: true,
+        });
+        else return ({
+            userMessage: `❌ This command failed unexpectedly due to a validation error.`, ephemeral: true,
+        });
+    }],
+    // No sort of "else" construct is needed here, the library will use the default descriptions if none of these match
+]);
+```
