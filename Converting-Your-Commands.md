@@ -298,9 +298,9 @@ Why `INSUFFICIENT_PERMISSIONS` instead of `OPTION_INVALID`? There's no hard-and-
 Here's how I would write the Validation method:
 ```js
 const fetchSlashCommandValidator = async (interaction: LimitedCommandInteraction): Promise<FetchSolverParams | OptionValidationErrorOutcome<T1>> => {
-    const guildId = interaction.guildId!;
-    const timestamp = new Date();
-    const guildProfileDocument = getGuildProfile(guildId);
+    const guildId = interaction.guildId!; // this is fine, only reason this is nullable is for DM-based bots where there is no guild
+    const timestamp = new Date(); // Validation is one of the first things done in the library, so this is a safe place for this w.r.t. lag concerns
+    const guildProfileDocument = getGuildProfile(guildId); // see discussion below
 
     const metadataConstraints = new Map<keyof LimitedCommandInteraction, Constraint<ValueOf<LimitedCommandInteraction>>[]>([
         ['guildId', [
@@ -325,6 +325,7 @@ const fetchSlashCommandValidator = async (interaction: LimitedCommandInteraction
     // No options means, in this case, no option constraints, but ALWAYS_OPTION_CONSTRAINT would be allowed if we wanted to use it
     const optionConstraints = new Map<LimitedCommandInteractionOption | null | ALWAYS_OPTION_CONSTRAINT, Constraint<ValueOf<LimitedCommandInteractionOption>>[]>([]);
 
+    // Everything that follows is boilerplate you'll have in every Validation method
     try {
         await validateConstraints(interaction, metadataConstraints, optionConstraints);
     } catch (err) {
@@ -341,6 +342,7 @@ const fetchSlashCommandValidator = async (interaction: LimitedCommandInteraction
         throw err;
     }
 
+    // Here you'll plug things in to match your solverParams
     return {
         guildId,
         userId: interaction.member.id,
