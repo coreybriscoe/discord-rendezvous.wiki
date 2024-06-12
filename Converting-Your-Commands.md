@@ -366,3 +366,102 @@ Why did I call the backend query method outside of the constraint functions? Tho
 ```
 
 Why not just check all the other failure conditions in validation steps using the `ALWAYS_OPTION_CONSTRAINT` option constraint? It would indeed work and you might prefer that. I won't for the simple reason that there aren't any `OptionValidationErrorStatus` categories that reasonably apply to these conditions, so while I could discriminate these cases by e.g. `oBody.context` for descriptions, I'd be worried about it leading to confusion. You should use `discord-rendezvous` in a way that you find most beneficial.
+
+### Solver
+The Solver method is always going to be the most idiosyncratic part of the command. The only required Rendezvous boilerplate is formatting the Outcome(s) returned to the specification you set up in the earlier steps, but this is what mine tend to look like as a matter of preference. I get data ready from external sources in the beginning, rule out the edge/failure cases first, and lastly do the general case thing. I throw it all in a try-catch mostly to prevent my bot crashing but also in case I want to catch any errors, then return a general unknown failure outcome when something goes wrong.
+```js
+const fetchSolver = async (params: FetchSolverParams): Promise<FetchOutcome> => {
+    try {
+        const currentTimestamp = dayjs();
+        const guildProfileDocument = await getGuildProfile(params.guildId);
+        const userProfileDocument = await getOrCreateUserProfile(params.guildId, params.userId);
+        const gameService = GameCacheServiceLocator.getService();
+        // Check if a summoned soul was recent enough (i.e. they were fooled)
+        const lastSummonTime = gameService.getLastSummonTime(params.guildId);
+        if (Math.abs(currentTimestamp.diff(lastSummonTime, 'second')) < config.claimWindowSeconds) {
+            // mutateDB();
+            return {
+                status: FetchSpecificStatus.SUCCESS_FOOLED,
+                body: {
+                    condemnedMemberId: guildProfileDocument!.condemnedMemberId,
+                    wasFooledCount: userProfileDocument.wasFooledCount + 1,
+                },
+            };
+        }
+
+        // Check if a haunting wasn't recent enough
+        if (!guildProfileDocument!.schedule.past || Math.abs(currentTimestamp.diff(guildProfileDocument!.schedule.past?.time, 'second')) > config.claimWindowSeconds) return {
+            status: FetchSpecificStatus.FAIL_NO_HAUNT,
+            body: {
+                lastHaunt: guildProfileDocument!.schedule.past,
+            },
+        };
+
+        // Check if they've already fetched the soul from this appearance
+        const membersWhoFetched = gameService.getMembersWhoFetched(params.guildId);
+        if (membersWhoFetched?.includes(params.userId)) return {
+            status: FetchSpecificStatus.FAIL_ALREADY_FETCHED,
+            body: {
+                lastHaunt: guildProfileDocument!.schedule.past,
+            },
+        };
+
+        // The fetch was successful
+        const condemnedUserProfileDocument = getUserProfile(params.guildId, guildProfileDocument!.condemnedMemberId);
+        const soulValue = getSoulValue(guildProfileDocument!.schedule.past.soul);
+        gameService.addMembersWhoFetched(params.guildId, params.userId);
+        // Apply multipliers
+        const multiplierMessages = [];
+        let earnedXPMultiplier = 1;
+        if (membersWhoFetched?.length === 0) {
+            multiplierMessages.push('🕐 **First fetch!** *x2 XP*');
+            earnedXPMultiplier *= 2;
+        }
+        if (Math.abs(currentTimestamp.diff(guildProfileDocument!.schedule.past.time, 'second')) > (config.claimWindowSeconds - 2)) {
+            multiplierMessages.push('🕚 **Buzzer-beater!** *x2 XP*');
+            earnedXPMultiplier *= 2;
+        }
+        if ((await condemnedUserProfileDocument) && (await condemnedUserProfileDocument)!.souls > 0 && (await condemnedUserProfileDocument)!.souls - soulValue <= 0) {
+            multiplierMessages.push('☠️ **Condemned soul defeated!** *x4 XP*');
+            earnedXPMultiplier *= 4;
+        }
+
+        // Special messages, e.g. when the Condemned can be dethroned
+        const specialMessages = [];
+        if ((await condemnedUserProfileDocument) && (await condemnedUserProfileDocument)!.souls <= 0) {
+            specialMessages.push(`👑 **The Condemned Soul can be dethroned!** Use \`/souls \`<@${guildProfileDocument!.condemnedMemberId}> to claim!`);
+        }
+
+        // Mutate fetcher's values
+        // mutateDB();
+        // Mutate Condemned's values
+        // mutateDB();
+
+        return {
+            status: FetchSpecificStatus.SUCCESS_DETAILS,
+            body: {
+                soul: guildProfileDocument!.schedule.past.soul,
+                experience: {
+                    sum: soulValue * earnedXPMultiplier,
+                    multipliers: multiplierMessages,
+                    oldXP: userProfileDocument!.lifetimeXP,
+                },
+                specialMessages: [],
+            },
+        };
+    } catch (err) {
+        // No expected thrown errors
+        // I often won't expect thrown errors but it's your prerogative
+    }
+    // Some sort of outcome must be returned, and this ensures that as a fallback measure
+    return ({
+        status: OutcomeStatus.FAIL_UNKNOWN,
+        body: {},
+    });
+};
+```
+
+### Closing Thoughts
+Aside from using `optionConstraint`s, this example shows most everything you need to know about converting your bot's commands to the Rendezvous paradigm with discord-rendezvous. Doing things in the order I did is a great technique to keep you from jumping around the Rendezvous steps.
+
+There are some refactors I'd be inclined to do in the future to improve my code quality, both related to how I'm using discord-rendezvous and unrelated, but for a first pass this is complete and should work just fine.
