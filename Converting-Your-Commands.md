@@ -274,3 +274,93 @@ const fetchSlashCommandDescriptions = new Map<FetchStatus, (o: FetchOutcome) => 
     // No sort of "else" construct is needed here, the library will use the default descriptions if none of these match
 ]);
 ```
+
+### Validation
+/fetch doesn't accept any options from the user, which means there's not that much we need to validate before executing the command. Basically the information we have that we could do validation on is the guild ID and the user ID, and indeed we are going to validate whether the guild ID matches a record in our guild profiles database collection. 
+
+But if we can do some validation on the user's ID, couldn't we compare the sender's ID to the guild's Condemned Soul member's ID to prevent said Condemned Soul from using /fetch as a second validation step? Yes, we totally could! It works because validation constraints run in-order, so when the first (is there a record for this guild?) passes, we can assume it is so in subsequent constraints (does that record's C.S. ID match this command's user's ID?). Would it be appropriate to do so? In this case, I think so. Planning out all possibilities of a non-trivial command is not a one-and-done process and reasonable minds may disagree. I would argue that this change is for the better because it will reduce the complexity of the solver method. I'll adjust the `OutcomeStatus.FAIL_VALIDATION` Descriptions entry as follows while deleting the unique "is Condemned" Outcome altogether:
+```js
+[OutcomeStatus.FAIL_VALIDATION, (o: FetchOutcome) => {
+    const oBody = (o as OptionValidationErrorOutcome<T1>).body;
+    if (oBody.constraint.category === OptionValidationErrorStatus.OPTION_DNE) return {
+        userMessage: '❌ The bot has not been setup yet.\n\nTell an admin to use /guildjoin first!', ephemeral: true,
+    };
+    if (oBody.constraint.category === OptionValidationErrorStatus.INSUFFICIENT_PERMISSIONS) return {
+        userMessage: '❌ Try as you might, you cannot fetch a soul while you yourself are condemned.', ephemeral: true,
+    };
+    else return {
+        userMessage: `❌ This command failed unexpectedly due to a validation error.`, ephemeral: true,
+    };
+}],
+```
+Why `INSUFFICIENT_PERMISSIONS` instead of `OPTION_INVALID`? There's no hard-and-fast reason. The different constraints don't imply any functional differences; they are just labels. In this case, I know there's no admin/whatever permissions to worry about in /fetch, and `INSUFFICIENT_PERMISSIONS` just feels like it fits better because it indicates something is wrong with *who you are* rather than *what you tried to use*. See? Easy change for the better.
+
+Here's how I would write the Validation method:
+```js
+const fetchSlashCommandValidator = async (interaction: LimitedCommandInteraction): Promise<FetchSolverParams | OptionValidationErrorOutcome<T1>> => {
+    const guildId = interaction.guildId!;
+    const timestamp = new Date();
+    const guildProfileDocument = getGuildProfile(guildId);
+
+    const metadataConstraints = new Map<keyof LimitedCommandInteraction, Constraint<ValueOf<LimitedCommandInteraction>>[]>([
+        ['guildId', [
+            // Ensure that the guild has a database record
+            {
+                category: OptionValidationErrorStatus.OPTION_DNE,
+                func: async function(_: ValueOf<LimitedCommandInteraction>): Promise<boolean> {
+                    return (await guildProfileDocument) !== null;
+                },
+            },
+        ]],
+        ['member', [
+            // Ensure the user isn't the Condemned Soul for the guild
+            {
+                category: OptionValidationErrorStatus.INSUFFICIENT_PERMISSIONS,
+                func: async function(metadata: ValueOf<LimitedCommandInteraction>): Promise<boolean> {
+                    return metadata === (await guildProfileDocument)?.condemnedMemberId;
+                },
+            },
+        ]],
+    ]);
+    // No options means, in this case, no option constraints, but ALWAYS_OPTION_CONSTRAINT would be allowed if we wanted to use it
+    const optionConstraints = new Map<LimitedCommandInteractionOption | null | ALWAYS_OPTION_CONSTRAINT, Constraint<ValueOf<LimitedCommandInteractionOption>>[]>([]);
+
+    try {
+        await validateConstraints(interaction, metadataConstraints, optionConstraints);
+    } catch (err) {
+        if (err instanceof OptionValidationError) return {
+            status: OutcomeStatus.FAIL_VALIDATION,
+            body: {
+                constraint: err.constraint,
+                field: err.field,
+                value: err.value,
+                context: err.message,
+            },
+        };
+
+        throw err;
+    }
+
+    return {
+        guildId,
+        userId: interaction.member.id,
+        timestamp,
+    };
+};
+```
+
+Why did I call the backend query method outside of the constraint functions? Though it does make it look like we aren't using the `'guildId'` metadata's value to query the database at a first naive glance, we clearly actually are. On the upside, this also prevents a redundant DB query and, in a rare circumstance, could prevent using different `guildProfileDocument`s if it gets modified mid-validation. But if you were just using one constraint on `'guildId'`, the alternative would be preferred and it looks like this:
+```js
+['guildId', [
+        // Ensure that the guild has a database record
+        {
+            category: OptionValidationErrorStatus.OPTION_DNE,
+            func: async function(metadata: ValueOf<LimitedCommandInteraction>): Promise<boolean> {
+                const guildProfileDocument = await getGuildProfile(metadata as string);
+                return guildProfileDocument !== null;
+            },
+        },
+    ]],
+```
+
+Why not just check all the other failure conditions in validation steps using the `ALWAYS_OPTION_CONSTRAINT` option constraint? It would indeed work and you might prefer that. I won't for the simple reason that there aren't any `OptionValidationErrorStatus` categories that reasonably apply to these conditions, so while I could discriminate these cases by e.g. `oBody.context` for descriptions, I'd be worried about it leading to confusion. You should use `discord-rendezvous` in a way that you find most beneficial.
