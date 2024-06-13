@@ -317,7 +317,7 @@ const fetchSlashCommandValidator = async (interaction: LimitedCommandInteraction
             {
                 category: OptionValidationErrorStatus.INSUFFICIENT_PERMISSIONS,
                 func: async function(metadata: ValueOf<LimitedCommandInteraction>): Promise<boolean> {
-                    return metadata === (await guildProfileDocument)?.condemnedMemberId;
+                    return metadata !== (await guildProfileDocument)!.condemnedMemberId;
                 },
             },
         ]],
